@@ -1,35 +1,29 @@
 <?php
-# vi: ts=4 noexpandtab
 
-// From https://forum.synology.com/enu/viewtopic.php?t=70027
-
-# Output:
-# When you write your own module, you can use the following words to tell user
-# what happen by print it.
-# You can use your own message, but there is no multiple-language support.
-#
-# good - Update successfully.
-# nochg - Update successfully but the IP address have not changed.
-# nohost - The hostname specified does not exist in this user account.
-# abuse - The hostname specified is blocked for update abuse.
-# notfqdn - The hostname specified is not a fully-qualified domain name.
-# badauth - Authenticate failed.
-# 911 - There is a problem or scheduled maintenance on provider side
-# badagent - The user agent sent bad request(like HTTP method/parameters is not permitted)
-# badresolv - Failed to connect to because failed to resolve provider address.
-# badconn - Failed to connect to provider because connection timeout.
-
-// DreamHost DNS API documentation is available here:
-// https://help.dreamhost.com/hc/en-us/articles/217555707-DNS-API-commands
+// Responses
+//
+// good - Update successfully.
+// nochg - Update successfully but the IP address have not changed.
+// nohost - The hostname specified does not exist in this user account.
+// abuse - The hostname specified is blocked for update abuse.
+// notfqdn - The hostname specified is not a fully-qualified domain name.
+// badauth - Authenticate failed.
+// 911 - There is a problem or scheduled maintenance on provider side
+// badagent - The user agent sent bad request(like HTTP method/parameters is not permitted)
+// badresolv - Failed to connect to because failed to resolve provider address.
+// badconn - Failed to connect to provider because connection timeout.
 
 
-// Set DH_API_KEY to your key (per https://panel.dreamhost.com/?tree=home.api)
-// You probably should limit this key to dns modifications only
+// DreamHost DNS API
+// https://developers.dreamhost.com/#tag/dns-overview
+
+
+// set DH_API_KEY to your key (per https://panel.dreamhost.com/?tree=api.dashboard)
+// probably should limit this key to dns modifications only
 $DH_API_KEY = "";
 
 // set HOSTS to contain an array of fields that can be modified
 // only entries in this list will be updated
-
 $HOSTS = array("myhost.example.com");
 
 // set a password.  If you wish to restrict this, set a password here
@@ -42,41 +36,130 @@ $PASSWD = "";
 $APP_NAME = "synology-ddns-dh";
 
 // Base URL for the DreamHost API. You probably don't need to change this.
-$DH_API_BASE = "https://api.dreamhost.com/";
-
-// Default comment if one is not passed in the query string. Leave blank
-// for no comment.
-$DEF_COMMENT = "Updated by " + $APP_NAME + " at " + date ("l jS \of F Y h:i:s A");
+$BASE_URL = "https://api.dreamhost.com/v1/dns/";
 
 
-function dh_request($cmd,$aargs=false) {
-	global $DH_API_BASE, $DH_API_KEY, $APP_NAME;
-	$base = $API_BASE;
-	$id = uniqid($APP_NAME);
 
-	$args = "?key=$DH_API_KEY&cmd=$cmd&format=json";
-	$args .= "&unique_id=" . uniqid($APP_NAME);
+// ==========================
+// The fun stuff starts here.
+// ==========================
+$OPTS = array();
 
-	if (is_array($aargs)) {
-		foreach($aargs as $key => $val) {
-			$args.="&" . urlencode($key) . "=" . urlencode($val);
-		}
+if (PHP_SAPI === "cli") {
+
+	$shortopts  = "h::"; // host
+	$shortopts .= "a::"; // IP address
+	$shortopts .= "p::"; // password
+
+	$longopts  = array(
+		"host::",
+		"address::",
+		"password::"
+	);
+
+	$cl_OPTS = getopt($shortopts, $longopts);
+
+	if (isset($cl_OPTS["h"]) || isset($cl_OPTS["host"])) {
+		$OPTS["host"] = isset($cl_OPTS["h"]) ? $cl_OPTS["h"] : $cl_OPTS["host"];
 	}
 
-	$url = $DH_API_BASE . $args;
-	$curl_handle = curl_init();
-	curl_setopt($curl_handle, CURLOPT_URL, $DH_API_BASE . $args);
-	curl_setopt($curl_handle, CURLOPT_CONNECTTIMEOUT, 5);
-	curl_setopt($curl_handle, CURLOPT_RETURNTRANSFER, 1);
-	$buffer = curl_exec($curl_handle);
-	curl_close($curl_handle);
+	if (isset($cl_OPTS["a"]) || isset($cl_OPTS["address"])) {
+		$OPTS["address"] = isset($cl_OPTS["a"]) ? $cl_OPTS["a"] : $cl_OPTS["address"];
+	}
 
-	if (empty($buffer)) {
-    	return(false);
+	if (isset($cl_OPTS["p"]) || isset($cl_OPTS["password"])) {
+		$OPTS["password"] = isset($cl_OPTS["p"]) ? $cl_OPTS["p"] : $cl_OPTS["password"];
+	}
+
+} else if (isset($_REQUEST)) { // HTTP request
+
+	$OPTS["host"] = $_REQUEST["host"];
+	$OPTS["address"] = $_REQUEST["myip"];
+	$OPTS["password"] = $_REQUEST["passwd"];
+
+} else {
+	die("Must run from command line or HTTP request");
+}
+
+
+// Basic error checking
+
+if (!isset($OPTS["host"])) {
+	fail("nohost".PHP_EOL);
+}
+
+if (!isset($OPTS["address"])) {
+	fail("noip.".PHP_EOL);
+}
+
+if (!isset($OPTS["password"]) || $PASSWD != $OPTS["password"]) { 
+	fail("badauth - incorrect or missing password".PHP_EOL);
+}
+
+
+// Get the actual host from the host string, which also contained the domain
+$pieces = explode('.', $OPTS["host"]);
+$OPTS["host"] = array_shift($pieces);
+$OPTS["domain"] = implode('.', $pieces);
+
+// Build the endpoint from base URL and the domain we just found
+$req_url = $BASE_URL.$OPTS["domain"];
+
+// Get the current IP from DNS
+$current_ip = get_ip($req_url, $OPTS["host"]);
+
+// Update the IP if it's not the same
+if ($current_ip != $OPTS['address']) {
+	update_ip($req_url, $OPTS['host'], $current_ip, $OPTS['address']);
+}
+
+//
+// Functions
+//
+
+function get_ip($url, $host){
+	$url = $url."?name=".$host."&type=A,AAAA";
+
+	$ch = curl_init($url);
+	curl_setopt($ch, CURLOPT_HTTPHEADER, ['Accept: application/json', 'Authorization: Bearer '.$GLOBALS["DH_API_KEY"]]);
+	curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+	$res = curl_exec($ch);
+
+	if (empty($res)) {
+		return(false);
 	} else {
-    	return(json_decode($buffer,true));
+		$json = json_decode($res);
+		$data = $json->data;
+		return($json->data[0]->value);
 	}
 }
+
+
+function update_ip($req_url, $host, $current_ip, $new_ip){
+
+	$ch = curl_init($req_url);
+
+	curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'PUT');
+	curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+	curl_setopt($ch, CURLOPT_HTTPHEADER, ['Accept: application/json', 'Content-Type: application/json', 'Authorization: Bearer '.$GLOBALS["DH_API_KEY"]]);
+	curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode([
+		'currentRecord' => [
+			'name' => $host,
+			'type' => 'A',
+			'value' => $current_ip
+		],
+		'newRecord' => [
+			'name' => $host,
+			'type' => 'A',
+			'fields' => [
+				'ip' => $new_ip
+			]
+		]
+	]));
+
+	$resp = curl_exec($ch);
+}
+
 
 function fail($str) {
 	printf("error: %s",$str);
@@ -84,81 +167,5 @@ function fail($str) {
 }
 
 
-$passwd = $_REQUEST["passwd"];
-$host = $_REQUEST["host"];
-$addr = $_REQUEST["myip"];
-$comment = $_REQUEST["comment"];
 
-if (empty($comment)) { $comment = $DEF_COMMENT; }
-
-if ($PASSWD != $passwd) { fail("badauth - incorrect or missing password\n"); }
-if (!in_array($host,$HOSTS)) { fail("nohost\n"); }
-
-if (!$DH_API_KEY) {
-	$DH_API_KEY = $_REQUEST["key"];
-	if (!$DH_API_KEY) { fail("badagent - incorrect or missing DreamHost API key\n"); }
-}
-
-if (!$addr) { $addr=$_SERVER["REMOTE_ADDR"]; }
-
-$ret = dh_request("dns-list_records");
-error_log(json_encode($ret));
-
-if ($ret["result"] != "success") {
-	fail("911 - failed list records\n");
-	return(1);
-}
-
-$found = false;
-
-foreach ($ret["data"] as $key => $row) {
-	if ($row["record"] == $host) {
-		if ($row["editable"] == 0) {
-			fail("nohost - $host not editable");
-		}
-		if ($row["type"] != "A") {
-			fail("nohost - $host not a A record");
-		}
-		$found = $row;
-	}
-}
-
-if ($found) {
-	if ($addr == $found["value"]) {
-		printf("nochg - %s => %s\n", $found["record"], $addr);
-		return(0);
-	}
-
-	$ret = dh_request("dns-remove_record",
-		            array("record" => $found["record"],
-					      "type" => $found["type"],
-						  "value" => $found["value"]));
-
-	if ($ret["result"] != "success") {
-		fail("911 - failed to remove record " + $ret["data"] + "\n");
-		return(1);
-	}
-
-	$record = $found["record"];
-	$type = $found["type"];
-	printf("deleted %s. had value %s\n", $record, $found["value"]);
-
-} else {
-	$record = $host;
-	$type = 'A';
-}
-
-$ret = dh_request("dns-add_record",
-                array("record" => $record,
-                  "type" => $type,
-                  "value" => $addr,
-				  "comment" => $comment));
-
-if ($ret["result"] != "success") {
-	fail("911 - failed to add $record of type $type to $addr " + $ret["data"]);
-	return(1);
-}
-
-printf("good - set %s to %s\n", $record, $addr);
-?>
 
