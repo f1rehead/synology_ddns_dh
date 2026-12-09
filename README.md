@@ -17,7 +17,7 @@ Log in to the DreamHost Control Panel - https://panel.dreamhost.com/ . Create th
 
 Allow API access in DreamHost
 -----------------------------
-Now head over to the API section - https://panel.dreamhost.com/?tree=home.api (Weirdly, I don't think it's possible to navigate to that page from the Panel home...). Enter someting memorable in the Comment field. In the list of functions, choose "All dns functions", and then click the "Generate a new API Key now!" button. You will need the API Key to configure the script.
+Now head over to the API section - https://panel.dreamhost.com/index.cgi?tree=api.dashboard (Weirdly, I don't think it's possible to navigate to that page from the Panel home...). Enter someting memorable in the Comment field. In the list of functions, choose "All dns functions", and then click the "Generate a new API Key now!" button. You will need the API Key to configure the script.
 
 Configure the script
 --------------------
@@ -28,7 +28,6 @@ Open the script in your favorite text editor and set these variables: $DH_API_KE
 - $PASSWD : A simple, unencrypted password to check against the DDNS query string you will be creating in a later step. NOTE: this is an unencrypted string so don't use any of your normal passwords here. It's just for really basic authorization not for security.
 - $APP_NAME : An identifier to use for the DreamHost API UUID prefix and, if you want, in the default comment when updating the DDNS IP address.
 - $DH_API_BASE : This won't need to be changed unless DreamHost changes the API services host, which they probably won't.
-- $DEF_COMMENT : A default comment to enter in the DNS record. The default comment is the last date and time an update was made. If you don't want a comment, just make it blank.
 
 That should be all you need to do to the script. Copy it into a location on your DreamHost site that is accessible via HTTP or HTTPS.
 
