@@ -1,7 +1,7 @@
 # synology_ddns_dh
 Synology DDNS Updater for Dreamhost users
 
-PHP script to accept DDNS update requests from the Synology DiskStation Manager (DSM) DDNS updater. I don't remember if I wrote this from scratch or found it. It's in my coding style so I could have written it, but I also could have reformatted it. It's been updated quite a bit over the years.
+PHP script to accept DDNS update requests from the Synology DiskStation Manager (DSM) DDNS updater. This update adds support for the new Dreamhost API.
 
 Requirements
 ------------
